@@ -6,7 +6,7 @@ import os
 import shutil
 import struct
 import sys
-from importlib.metadata import distributions
+from importlib.metadata import distribution, distributions
 from pathlib import Path
 
 import tomllib
@@ -49,6 +49,18 @@ def notices():
     for name in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(ROOT / name, licenses / name)
     shutil.copyfile(Path(sys.base_prefix) / 'LICENSE.txt', licenses / 'Python.txt')
+    # The Qt wheels declare the open-source options in METADATA, but only
+    # include the commercial notice. Reuse the full texts from our pinned wheels.
+    for package in ('PySide6-Essentials', 'shiboken6'):
+        info = distribution(package)
+        (licenses / f'{package}.txt').write_text(
+            f"{package} {info.version}\n{info.metadata['License-Expression']}\n",
+            encoding='utf-8',
+        )
+    ldap = distribution('ldap3')
+    for name, target in [('COPYING.LESSER.txt', 'LGPL-3.0.txt'), ('COPYING.txt', 'GPL-3.0.txt')]:
+        path = next(p for p in ldap.files if p.name == name and p.parent.name.endswith('.dist-info'))
+        shutil.copyfile(ldap.locate_file(path), licenses / target)
     versions = []
     for package in distributions(path=[str(Path(sys.prefix) / 'Lib/site-packages')]):
         name = package.metadata['Name']

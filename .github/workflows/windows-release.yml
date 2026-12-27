@@ -1,0 +1,122 @@
+name: Windows distributions
+
+on:
+  push:
+    branches: [main]
+    tags: ['windows-v*']
+    paths:
+      - '.github/workflows/windows-release.yml'
+      - '.github/workflows/ci.yml'
+      - 'windows/**'
+      - 'cost_xray/**'
+      - 'pyproject.toml'
+      - 'LICENSE'
+      - 'THIRD_PARTY_NOTICES.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-dist-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+jobs:
+  checks:
+    if: github.ref_type == 'tag' && github.event.created && !github.event.deleted
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    if: "!github.event.deleted && (github.ref_type == 'branch' || github.event.created)"
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: '1'
+      COST_XRAY_LIVE: '0'
+      UV_LINK_MODE: copy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Require a versioned tag on main
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE) { throw 'Tag must point to a commit on main.' }
+          python windows/check_release.py --tag $env:GITHUB_REF_NAME
+      - name: Build and smoke-test both distributions
+        shell: pwsh
+        run: |
+          python -m pip install uv==0.13.14
+          if ($LASTEXITCODE) { throw 'Could not install uv.' }
+          .\windows\build.ps1
+          python windows/check_release.py --files dist/windows
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64
+          path: dist/windows/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    needs: [build, checks]
+    if: github.ref_type == 'tag' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x64
+          path: assets
+      - name: Verify the two EXEs and publish the checked draft
+        shell: bash
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^windows-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${tag#windows-v}"
+          base="CostXray-$version-windows-x64"
+          files=("$base.exe" "$base-setup.exe" SHA256SUMS.txt)
+          sha256sum "${files[0]}" "${files[1]}" > ../expected
+          tr -d '\r' < SHA256SUMS.txt | diff -u ../expected -
+          [[ "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]]
+          tags=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')
+          if grep -Fqx "$tag" <<<"$tags"; then
+            echo "::error::This tag already has a release or draft. No assets were changed."
+            exit 1
+          fi
+          cat > ../notes.md <<EOF
+          ## Cost Xray $version · Windows 11 x64
+
+          - **$base-setup.exe** — установка для текущего пользователя, дашборд, системный трей и консольная команда cx.exe.
+          - **$base.exe** — дашборд и обработчик отчётов без установки.
+          - **SHA256SUMS.txt** — контрольные суммы обоих файлов.
+
+          Python, Qt и словарь токенизатора входят в сборку. Программы не подписаны.
+          Захват CLI сохраняет запросы и ответы в профиле пользователя. Суммы в дашборде рассчитаны по ценам API и не показывают списания по подписке.
+
+          [Инструкция](https://github.com/$GH_REPO/blob/$tag/docs/windows.md) · [Сборка](https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID)
+          EOF
+          gh release create "$tag" --verify-tag --draft --target "$GITHUB_SHA" \
+            --title "Cost Xray $version for Windows x64" --notes-file ../notes.md "${files[@]}"
+          id=$(gh release view "$tag" --json databaseId --jq .databaseId)
+          gh api "repos/$GH_REPO/releases/$id" > ../draft.json
+          jq -e --arg tag "$tag" '.draft and .tag_name == $tag and (.assets | length == 3)' ../draft.json
+          for file in "${files[@]}"; do
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            jq -e --arg name "$file" --arg digest "$digest" \
+              'any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest)' ../draft.json
+          done
+          [[ "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]]
+          gh release edit "$tag" --draft=false

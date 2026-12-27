@@ -21,9 +21,13 @@ cost-xray captures the actual local API traffic for Claude Code and Codex, then 
 
 ## Windows 11
 
+Download the x64 installer or portable dashboard from [GitHub Releases](https://github.com/Cruvadio/cost-xray/releases).
+The Windows builds are unsigned. Each release includes `SHA256SUMS.txt`.
+
 This fork includes a native dashboard for Codex Desktop and saved Codex CLI and Claude Code reports.
 The portable x64 EXE includes the dashboard and report worker. The per-user setup EXE also installs `cx.exe` for CLI capture and the terminal dashboard. Both bundle Python, Qt, the tokenizer vocabulary and a price snapshot.
 To build both from source, run `.\windows\build.ps1` with uv on x64 Windows. Files and checksums go to `dist\windows`.
+[Windows distributions](.github/workflows/windows-release.yml) builds changes on `main` and publishes matching `windows-vX.Y.Z` tags after CI and smoke tests.
 See the [Windows guide](docs/windows.md) and [implementation plan](WINDOWS_ROADMAP.md).
 Start a CLI agent through `cx` to capture a session. Captured prompts, code and responses are stored locally in plain text.
 For Codex Desktop, `cx desktop` reads usage counters from existing local sessions without a proxy or a copy of the conversation.

@@ -49,7 +49,7 @@ app = Analysis([gui, cli], datas=data + collect_data_files('textual'),
 # Only reverse proxy mode is used. Do not distribute system interception drivers.
 def needed(row):
     return not row[0].lower().endswith(('.sys', 'windows-redirector.exe', 'windivert.dll',
-                                         'windivert.lib'))
+                                         'windivert32.dll', 'windivert64.dll', 'windivert.lib'))
 
 
 pyz = PYZ(app.pure)
