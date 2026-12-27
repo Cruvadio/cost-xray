@@ -8,14 +8,13 @@ from cost_xray.adapters import naming
 
 RESPONSES_PATH = "/backend-api/codex/responses"
 
-_CWD_RE = re.compile(r"(?:working directory:|<cwd>)\s*(/[^\"'<,\\]+)", re.I)
+_CWD_RE = re.compile(r'(?:working directory:|<cwd>)\s*' + naming.ABSOLUTE_PATH, re.I)
 
 
 def project_name(records):
     for rec in records[:200]:
-        m = _CWD_RE.search(json.dumps(rec, ensure_ascii=False))
-        if m:
-            return m.group(1).rstrip("/") or None
+        if path := naming.project_path(rec, _CWD_RE):
+            return path
     return None
 
 
@@ -95,7 +94,6 @@ def _has_compaction(items):
 def _frame(record):
     fr = record.get("frame")
     if isinstance(fr, str):
-        import json
         try:
             return json.loads(fr)
         except Exception:

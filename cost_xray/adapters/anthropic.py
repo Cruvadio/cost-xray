@@ -8,7 +8,8 @@ from cost_xray import events as ev
 from cost_xray.adapters import naming
 
 _CWD_RE = re.compile(
-    r"invoked in the following environment:.{0,200}?[Pp]rimary working directory:\s*(/[^\"',\\]+)",
+    r'invoked in the following environment:.{0,200}?[Pp]rimary working directory:\s*'
+    + naming.ABSOLUTE_PATH,
     re.S)
 
 
@@ -17,9 +18,8 @@ def project_name(records):
         req = _request(rec)
         if not isinstance(req, dict):
             continue
-        m = _CWD_RE.search(json.dumps(req, ensure_ascii=False))
-        if m:
-            return m.group(1).rstrip("/") or None
+        if path := naming.project_path(req, _CWD_RE):
+            return path
     return None
 
 

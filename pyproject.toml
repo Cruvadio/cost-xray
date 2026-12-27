@@ -20,6 +20,7 @@ classifiers = [
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.10",
@@ -30,9 +31,13 @@ classifiers = [
 ]
 dependencies = [
     "mitmproxy>=10",
+    "portalocker>=3.2,<5",
     "tiktoken>=0.7",
     "rich>=13",
 ]
+
+[project.scripts]
+cx = "cost_xray.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/tigerless-labs/cost-xray"
@@ -47,9 +52,13 @@ dev = [
 tui = [
     "textual>=0.50",
 ]
+windows = [
+    "mitmproxy>=12.3,<13",
+    "textual>=8,<9",
+]
 
 [tool.setuptools]
-packages = ["cost_xray"]
+packages = ["cost_xray", "cost_xray.adapters"]
 
 [tool.setuptools.package-data]
 cost_xray = ["data/*.json"]

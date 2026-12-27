@@ -76,7 +76,7 @@ sweeps every stale session per signal.
 - **`materialize.py`** — one session, per-turn, in fixed order: adapter → canonical events →
   `reconcile_turn` (calibrate every event + cut at the cache boundary) → append one self-contained
   `derived` line → fold into `summary`. Incremental; a `LOGIC_VERSION` bump or any inconsistency
-  falls back to a full rebuild. Also owns the per-agent `rollup` cache. Per-session `fcntl` lock
+  falls back to a full rebuild. Also owns the per-agent `rollup` cache. Per-session `portalocker` lock
   makes concurrent sweeps safe.
 
 The shared classification and pricing it calls never branch on agent:

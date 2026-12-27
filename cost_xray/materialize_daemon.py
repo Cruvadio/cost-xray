@@ -77,7 +77,9 @@ def watch(reader=None, root=ROOT):
     while True:
         if not os.read(fd, 4096):
             return
-        while select.select([fd], [], [], 0)[0]:
+        # Windows select() only accepts sockets. The blocking read above
+        # already batches pending wake bytes from the anonymous pipe.
+        while os.name != 'nt' and select.select([fd], [], [], 0)[0]:
             if not os.read(fd, 4096):
                 sweep_once(root)
                 return

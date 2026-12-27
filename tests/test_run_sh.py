@@ -5,6 +5,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.skipif(os.name == 'nt', reason='Unix service scripts')
+
 RUN_SH = Path(__file__).resolve().parent.parent / "run.sh"
 
 

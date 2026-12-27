@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-import fcntl
 import json
 import os
+
+import portalocker
 
 from cost_xray import materialize_daemon as daemon
 from cost_xray.materialize import materialize_session
@@ -50,14 +51,9 @@ def test_sweep_skips_already_fresh(tmp_path):
 
 def test_per_session_lock_skips_work_when_held(tmp_path):
     d = _write_session(tmp_path / "claude" / "s1")
-    lf = (d / ".materialize.lock").open("w")
-    fcntl.flock(lf, fcntl.LOCK_EX)
-    try:
+    with portalocker.Lock(d / '.materialize.lock', mode='a+b'):
         assert materialize_session(d) is None
         assert not (d / "summary.json").exists()
-    finally:
-        fcntl.flock(lf, fcntl.LOCK_UN)
-        lf.close()
     assert materialize_session(d) is not None
     assert (d / "summary.json").exists()
 

@@ -1,21 +1,23 @@
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import pathlib
+
+import portalocker
 
 from cost_xray import adapters, count_tokens, raw_codec
 from cost_xray.adapters import anthropic as _anthropic
 from cost_xray.classify import reconcile_turn, rollup
 from cost_xray.cost import cache_write_rate, rates
 
-LOGIC_VERSION = 11
+LOGIC_VERSION = 12
 
 
 def _exact_pins(obj, evs, model, agent, path):
     in_anchors = out_anchors = None
-    use_ct = (adapters.adapter_for(agent=agent, path=path) is _anthropic
+    use_ct = (os.environ.get('COST_XRAY_LOCAL_COUNTS') != '1'
+              and adapters.adapter_for(agent=agent, path=path) is _anthropic
               and count_tokens.auth_headers() is not None)
     try:
         ot = adapters.output_thinking(obj, agent=agent, path=path)
@@ -94,7 +96,8 @@ def _derived_line(turn, obj, model, win, usage, r):
 
 # Earlier derived usage collapsed cache TTLs to a boolean; recover the counts
 # from raw captures rather than refolding that lossy representation.
-MIN_REFOLD = 11
+# Version 12 also needs the original requests to recover Windows paths.
+MIN_REFOLD = 12
 
 
 def _enrich_from_derived(line):
@@ -179,21 +182,18 @@ def materialize_session(session_dir):
     d = pathlib.Path(session_dir)
     if not (d / "raw.jsonl").exists():
         return None
-    lf = (d / ".materialize.lock").open("w")
-    try:
+    with (d / '.materialize.lock').open('a+b') as lf:
         try:
-            fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            portalocker.lock(lf, portalocker.LOCK_EX | portalocker.LOCK_NB)
+        except portalocker.exceptions.AlreadyLocked:
             try:
                 return json.loads((d / "summary.json").read_text(encoding="utf-8"))
             except Exception:
                 return None
-        return _materialize_locked(d)
-    finally:
         try:
-            fcntl.flock(lf, fcntl.LOCK_UN)
+            return _materialize_locked(d)
         finally:
-            lf.close()
+            portalocker.unlock(lf)
 
 
 def _materialize_locked(d):
@@ -309,12 +309,10 @@ def _aggregate(data):
 
 
 def _rollup_locked(agent_dir, mutate):
-    import fcntl
     agent_dir.mkdir(parents=True, exist_ok=True)
     rp = agent_dir / "_rollup.json"
     lk = agent_dir / "_rollup.lock"
-    with lk.open("w") as lf:
-        fcntl.flock(lf, fcntl.LOCK_EX)
+    with portalocker.Lock(lk, mode='a+b', flags=portalocker.LOCK_EX, timeout=None):
         try:
             data = json.loads(rp.read_text(encoding="utf-8"))
         except Exception:
@@ -324,7 +322,6 @@ def _rollup_locked(agent_dir, mutate):
         mutate(data)
         _aggregate(data)
         _atomic_write(rp, json.dumps(data, ensure_ascii=False))
-        fcntl.flock(lf, fcntl.LOCK_UN)
     return data
 
 

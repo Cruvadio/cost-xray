@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import errno
+import hashlib
 import json
 import logging
 import os
 import pathlib
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -107,9 +110,20 @@ def _session_id(flow, body) -> str:
     return metadata[key]
 
 
+def _session_component(value) -> str:
+    # Session IDs come from request data. Use one portable path component.
+    sid = str(value)
+    if (re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]{0,95}', sid)
+            and not sid.endswith('.')
+            and not re.fullmatch(r'CON|PRN|AUX|NUL|(?:COM|LPT)[1-9]',
+                                 sid.partition('.')[0], re.IGNORECASE)):
+        return sid
+    return 'id-' + hashlib.sha256(sid.encode('utf-8')).hexdigest()
+
+
 def _session_dir(flow, body) -> pathlib.Path:
     agent = _agent_for(flow)
-    d = SESSIONS / agent / _session_id(flow, body)
+    d = SESSIONS / agent / _session_component(_session_id(flow, body))
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -174,6 +188,13 @@ def _enqueue(job) -> None:
 _CONSUMER_LOCK = threading.Lock()
 
 
+def _broken_pipe(exc: OSError) -> bool:
+    # Windows CRT may return EINVAL when flushing a disconnected pipe.
+    return isinstance(exc, BrokenPipeError) or (
+        os.name == 'nt' and exc.errno == errno.EINVAL
+    )
+
+
 class _Materializer:
 
     def __init__(self) -> None:
@@ -195,17 +216,36 @@ class _Materializer:
             try:
                 self._proc.stdin.write(b"\n")
                 self._proc.stdin.flush()
-            except BrokenPipeError:
+            except OSError as exc:
+                if not _broken_pipe(exc):
+                    raise
                 failed = self._proc
                 self._proc = None
                 try:
                     failed.stdin.close()
-                except BrokenPipeError:
+                except OSError as close_exc:
                     # Closing a buffered pipe can retry the failed flush.
-                    pass
+                    if not _broken_pipe(close_exc):
+                        raise
                 self._proc = self._launch()
                 self._proc.stdin.write(b"\n")
                 self._proc.stdin.flush()
+
+    def finish(self):
+        with _CONSUMER_LOCK:
+            proc, self._proc = self._proc, None
+            if proc is None:
+                return
+            try:
+                proc.stdin.close()
+            except OSError as exc:
+                if not _broken_pipe(exc):
+                    raise
+            # EOF also lets a slow first-time tokenizer download finish.
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                _LOG.warning('cost-xray is finishing the report in the background')
 
 
 _MATERIALIZER = _Materializer()
@@ -254,6 +294,11 @@ def _writer_loop() -> None:
             _LOG.warning("background write failed for %r: %r", job[:2], e)
         finally:
             _WRITE_Q.task_done()
+
+
+def finish_capture() -> None:
+    _WRITE_Q.join()
+    _MATERIALIZER.finish()
 
 
 def _drain_writes_for_tests() -> None:

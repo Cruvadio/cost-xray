@@ -1,0 +1,155 @@
+"""Explicit, per-invocation capture for native Windows terminals."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import signal
+import sys
+import tempfile
+from pathlib import Path
+
+from cost_xray import __version__
+
+_UPSTREAM = 'https://api.anthropic.com'
+_HELP = """usage: cx [claude [args...] | status | refresh | --version]
+
+  cx               open the live cost dashboard
+  cx claude        run native Claude Code with local capture for this run
+  cx status        show stored sessions and estimated API costs
+  cx refresh       rebuild stale reports from saved captures
+
+Capture stores request and response content under ~/.cost-xray/sessions.
+Only start capture for work you want to record.
+"""
+
+
+class _ClaudeRun:
+    """Start the child only after mitmproxy owns its loopback socket."""
+
+    def __init__(self, master, command):
+        self.master = master
+        self.command = command
+        self.task = None
+
+    def running(self):
+        self.task = asyncio.create_task(self._run())
+        self.task.add_done_callback(lambda _: self.master.shutdown())
+
+    def responseheaders(self, flow):
+        if 'text/event-stream' in flow.response.headers.get('content-type', ''):
+            # Relay each SSE chunk immediately and keep the body for addon.py.
+            flow.response.stream = True
+
+    async def _run(self):
+        server = self.master.addons.get('proxyserver')
+        # HTTPS reverse mode can report the same binding for TCP and UDP.
+        addresses = server.listen_addrs()
+        if not addresses or any(a[0] != '127.0.0.1' for a in addresses):
+            raise RuntimeError('Expected a loopback-only proxy')
+        host, port = addresses[0][:2]
+        if not port:
+            raise RuntimeError('No local capture socket')
+        env = dict(os.environ, ANTHROPIC_BASE_URL=f'http://{host}:{port}')
+        print('cx: recording this run in ~/.cost-xray/sessions', file=sys.stderr)
+        child = await asyncio.create_subprocess_exec(*self.command, env=env)
+        # Both processes share the console. Let Claude handle Ctrl+C first.
+        previous = signal.signal(signal.SIGINT, lambda *_: None)
+        try:
+            return await child.wait()
+        finally:
+            signal.signal(signal.SIGINT, previous)
+
+
+async def _capture(command, upstream=_UPSTREAM):
+    from mitmproxy.options import Options
+    from mitmproxy.tools.dump import DumpMaster
+
+    from cost_xray import addon
+
+    with tempfile.TemporaryDirectory(prefix='cx-proxy-') as confdir:
+        options = Options(
+            mode=[f'reverse:{upstream}'], listen_host='127.0.0.1',
+            listen_port=0, confdir=confdir,
+        )
+        master = DumpMaster(options, with_termlog=False, with_dumper=False)
+        options.update(store_streamed_bodies=True, onboarding=False)
+        runner = _ClaudeRun(master, command)
+        master.addons.add(addon, runner)
+        try:
+            await master.run()
+            if runner.task is None:
+                raise RuntimeError('Proxy stopped before Claude started')
+            return await runner.task
+        finally:
+            addon.finish_capture()
+
+
+def _status():
+    root = Path.home() / '.cost-xray' / 'sessions'
+    print(f'Capture is per invocation. Reports: {root}')
+    count = 0
+    for report in sorted(root.glob('*/*/summary.json')):
+        try:
+            data = json.loads(report.read_text(encoding='utf-8'))
+            turns = int(data['n_turns'])
+            bill = float(data['bill'])
+        except (OSError, ValueError, TypeError, KeyError):
+            print(f'Unreadable report: {report}', file=sys.stderr)
+            continue
+        count += 1
+        project = str(data.get('project') or '-')
+        project = ''.join(c if c.isprintable() else '?' for c in project)
+        print(f'{report.parent.parent.name}  {report.parent.name}  '
+              f'turns={turns}  USD {bill:.6f}  {project}')
+    print(f'Saved reports: {count} (estimated API prices)')
+
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    if args in (['-h'], ['--help']):
+        print(_HELP)
+        return 0
+    if args == ['--version']:
+        print(__version__)
+        return 0
+    # Avoid automatic count_tokens calls with the user's Claude credentials.
+    os.environ['COST_XRAY_LOCAL_COUNTS'] = '1'
+    if not args:
+        try:
+            from cost_xray.tui_app import main as dashboard
+        except ModuleNotFoundError as exc:
+            if exc.name != 'textual':
+                raise
+            print('cx: install cost-xray[windows] to enable the dashboard', file=sys.stderr)
+            return 1
+        dashboard()
+        return 0
+    if args == ['status']:
+        _status()
+        return 0
+    if args == ['refresh']:
+        from cost_xray.materialize_daemon import sweep_once
+        print(f'Processed {len(sweep_once())} sessions')
+        return 0
+    if args[0] != 'claude':
+        print(_HELP, file=sys.stderr)
+        return 2
+    if os.environ.get('ANTHROPIC_BASE_URL', _UPSTREAM).rstrip('/') != _UPSTREAM:
+        print('cx: custom ANTHROPIC_BASE_URL is unsupported. '
+              'Your endpoint was left unchanged.', file=sys.stderr)
+        return 2
+    exe = shutil.which('claude.exe' if os.name == 'nt' else 'claude')
+    if not exe:
+        print('cx: native Claude Code executable missing from PATH', file=sys.stderr)
+        return 127
+    try:
+        return asyncio.run(_capture([exe, *args[1:]]))
+    except (OSError, RuntimeError) as exc:
+        print(f'cx: {exc}', file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

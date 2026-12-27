@@ -5,7 +5,7 @@ import re
 from cost_xray.analyze import ntok
 
 _HEADER = re.compile(r"(following skills? are available|available[ -]skills?\s*:|user-invocable skills?\s*:)", re.I)
-_LOAD = re.compile(r"\s*Base directory for this skill:\s*(\S+)")
+_LOAD = re.compile(r'\s*Base directory for this skill:\s*([^\r\n]+)')
 _ITEM = re.compile(r"^\s*[-*]\s+([A-Za-z0-9][\w:-]{1,63})\s*[:\-—]\s+(.{8,})$")
 
 
@@ -33,4 +33,4 @@ def skill_load(text):
     m = _LOAD.match(text)
     if not m:
         return None
-    return m.group(1).rstrip("/").split("/")[-1] or None
+    return m.group(1).strip().replace('\\', '/').rstrip('/').split('/')[-1] or None

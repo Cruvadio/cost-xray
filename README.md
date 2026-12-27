@@ -19,7 +19,23 @@ cost-xray captures the actual local API traffic for Claude Code and Codex, then 
 </table>
 </div>
 
-## Requirements
+## Windows 11 MVP
+
+This fork adds explicit capture for native Claude Code on Windows with Python 3.12 and uv.
+See the [Windows guide](docs/windows.md) and [implementation plan](WINDOWS_ROADMAP.md).
+The Windows launcher only records the Claude process started through `cx claude`.
+Captured prompts, code and responses are stored locally in plain text.
+
+```powershell
+.\install.ps1
+.\.venv\Scripts\cx.exe claude
+# Open the dashboard in another terminal in this directory
+.\.venv\Scripts\cx.exe
+```
+
+The service commands and Codex capture below apply to the original macOS/Linux installer.
+
+## Requirements for macOS and Linux
 
 - A supported coding agent — [Claude Code](https://github.com/anthropics/claude-code) or [Codex](https://github.com/openai/codex)
 - macOS or Linux

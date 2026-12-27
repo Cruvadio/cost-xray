@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, main]
   pull_request:
 
 concurrency:
@@ -10,6 +10,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      COST_XRAY_LIVE: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install uv
+      - run: .\install.ps1 -Dev
+      - run: .\.venv\Scripts\cx.exe status
+      - run: .\.venv\Scripts\python.exe -m pytest -ra
+
   lint:
     runs-on: ubuntu-latest
     steps:
