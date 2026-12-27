@@ -96,8 +96,13 @@ def _override(model: str):
     return None
 
 
+def known_rates(model: str) -> dict | None:
+    """Return no price when the model is missing from the catalog."""
+    return _litellm_rates(model) or _override(model)
+
+
 def rates(model: str) -> dict:
-    return _litellm_rates(model) or _override(model) or _flat(_DEFAULT)
+    return known_rates(model) or _flat(_DEFAULT)
 
 
 def is_completion(rec: dict) -> bool:

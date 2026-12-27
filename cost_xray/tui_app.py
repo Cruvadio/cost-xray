@@ -194,7 +194,13 @@ def _home_cols(nt, cached, ci, tokens, bill):
 
 
 class HomeScreen(Screen):
-    BINDINGS = [Binding("q", "app.quit", "quit")]
+    BINDINGS = [Binding('d', 'desktop', 'Codex Desktop'), Binding("q", "app.quit", "quit")]
+
+    def action_desktop(self):
+        from cost_xray.desktop import DesktopSource
+        from cost_xray.desktop_ui import DesktopScreen
+
+        self.app.push_screen(DesktopScreen(DesktopSource()))
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -605,8 +611,16 @@ class XrayApp(App):
     DrillTable { height: 1fr; min-height: 6; }
     """
 
+    def __init__(self, *, desktop=None, **kwargs):
+        super().__init__(**kwargs)
+        self.desktop_source = desktop
+
     def on_mount(self) -> None:
-        self.push_screen(HomeScreen())
+        if self.desktop_source is None:
+            self.push_screen(HomeScreen())
+        else:
+            from cost_xray.desktop_ui import DesktopScreen
+            self.push_screen(DesktopScreen(self.desktop_source))
 
 
 def main() -> None:

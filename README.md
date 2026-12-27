@@ -23,8 +23,8 @@ cost-xray captures the actual local API traffic for Claude Code and Codex, then 
 
 This fork adds per-session capture for native Claude Code and Codex CLI on Windows with Python 3.12 and uv.
 See the [Windows guide](docs/windows.md) and [implementation plan](WINDOWS_ROADMAP.md).
-Start the agent through `cx` to capture a session. Codex Desktop is outside the scope of this build.
-Captured prompts, code and responses are stored locally in plain text.
+Start a CLI agent through `cx` to capture a session. Captured prompts, code and responses are stored locally in plain text.
+For Codex Desktop, `cx desktop` reads usage counters from existing local sessions without a proxy or a copy of the conversation.
 
 ```powershell
 .\install.ps1
@@ -34,7 +34,11 @@ Captured prompts, code and responses are stored locally in plain text.
 .\.venv\Scripts\cx.exe claude
 # Open the dashboard in another terminal in this directory
 .\.venv\Scripts\cx.exe
+# View recent Codex Desktop sessions directly, or press d in the dashboard
+.\.venv\Scripts\cx.exe desktop
 ```
+
+The Desktop view groups calls by project, chat and turn. Use `--limit 5` for the five most recently updated chats or `--thread UUID --json` for a single snapshot. USD amounts are estimates at API rates. Subscription charges and per-tool attribution are unavailable in these counters.
 
 The service commands and forward proxy instructions below apply to the original macOS/Linux installer.
 

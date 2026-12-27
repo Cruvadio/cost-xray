@@ -56,6 +56,7 @@ tui = [
     "textual>=0.50",
 ]
 windows = [
+    "backports.zstd>=1.0; python_version < '3.14'",
     "mitmproxy>=12.3,<13",
     "textual>=8,<9",
 ]

@@ -24,10 +24,11 @@ try {
     $target = if ($Dev) { '.[windows,dev]' } else { '.[windows]' }
     uv pip install --python $exe -e $target
     if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
-    & $exe -c "import cost_xray.adapters, mitmproxy.tools.dump, portalocker, textual, tiktoken"
+    & $exe -c "import backports.zstd, cost_xray.adapters, mitmproxy.tools.dump, portalocker, textual, tiktoken"
     if ($LASTEXITCODE -ne 0) { throw 'Import check failed.' }
     Write-Host 'Run .\.venv\Scripts\cx.exe claude to capture a new Claude Code session.'
     Write-Host 'Run .\.venv\Scripts\cx.exe codex for ChatGPT login or cx.exe codex --api for API keys.'
+    Write-Host 'Run .\.venv\Scripts\cx.exe desktop to view local Codex Desktop usage.'
     Write-Host 'Open .\.venv\Scripts\cx.exe in a second terminal to view costs.'
 }
 finally {

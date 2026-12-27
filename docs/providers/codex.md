@@ -7,6 +7,15 @@ The local reverse proxy forwards to the ChatGPT backend or, with `cx codex --api
 It captures Responses over WebSocket and HTTP. HTTP records keep the request and a JSON body or SSE events. The adapter expands them into the same turn representation as WebSocket frames.
 See the [Windows guide](../windows.md) for supported configurations and isolated tests.
 
+## Codex Desktop on Windows
+
+`cx desktop` reads [local session files](https://developers.openai.com/codex/app/troubleshooting/) in place.
+`cost_xray/desktop.py` selects Desktop sessions by originator, follows appended lines and deduplicates responses by ID within a thread.
+It prefers `token_usage_record.usage` and checks the result against `thread_token_usage` when present.
+Older files use deltas of `event_msg.token_count.info.total_token_usage`. The two sources are never added together.
+`cost_xray/desktop_ui.py` shows these counters separately from proxy captures. The viewer keeps only usage and identifying metadata in memory.
+The JSON snapshot includes project paths and thread IDs. The log format can change between Desktop releases.
+
 ## Original macOS and Linux launcher
 
 OpenAI's Codex coding agent, speaking the **Responses API over a WebSocket**. Captured as a

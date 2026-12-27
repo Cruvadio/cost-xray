@@ -13,12 +13,13 @@ from pathlib import Path
 from cost_xray import __version__
 
 _UPSTREAM = 'https://api.anthropic.com'
-_HELP = """usage: cx [claude | codex | status | refresh | --version]
+_HELP = """usage: cx [claude | codex | desktop | status | refresh | --version]
 
   cx               open the live cost dashboard
   cx claude        run native Claude Code with local capture for this run
   cx codex         run native Codex CLI (ChatGPT login) with local capture
   cx codex --api   use the OpenAI API endpoint for API-key authentication
+  cx desktop       view local Codex Desktop usage (no proxy, see --help)
   cx status        show stored sessions and estimated API costs
   cx refresh       rebuild stale reports from saved captures
 
@@ -133,10 +134,15 @@ def main(argv=None):
     if args == ['--version']:
         print(__version__)
         return 0
-    # Avoid automatic count_tokens calls with the user's Claude credentials.
-    os.environ['COST_XRAY_LOCAL_COUNTS'] = '1'
-    if not args:
+    desktop_view = args[:1] == ['desktop']
+    if not desktop_view:
+        # Avoid automatic count_tokens calls when processing captured requests.
+        os.environ['COST_XRAY_LOCAL_COUNTS'] = '1'
+    if not args or desktop_view:
         try:
+            if desktop_view:
+                from cost_xray.desktop import main as desktop
+                return desktop(args[1:])
             from cost_xray.tui_app import main as dashboard
         except ModuleNotFoundError as exc:
             if exc.name != 'textual':
