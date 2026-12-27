@@ -16,6 +16,23 @@ Older files use deltas of `event_msg.token_count.info.total_token_usage`. The tw
 `cost_xray/desktop_ui.py` shows these counters separately from proxy captures. The viewer keeps only usage and identifying metadata in memory.
 The JSON snapshot includes project paths and thread IDs. The log format can change between Desktop releases.
 
+### Opt-in attribution
+
+Press `b` in the viewer or use `cx desktop --thread UUID --json --details`. The detail reader
+in `desktop_breakdown.py` tokenizes base instructions, visible messages and tool schemas.
+It joins calls to outputs by `call_id`, carries the history into subsequent inputs, and
+replaces it on compaction. Reasoning tokens come from usage. Encrypted payloads are skipped.
+The input estimate is capped at the measured size, any gap goes to unobserved context,
+and cached tokens are assigned to a prefix. Visible output is split by token weight.
+The estimates reconcile separately to fresh, cached, output and reasoning counters.
+
+`desktop_tools.py` extracts bounded tool names. It never evaluates scripts. A single
+direct dispatch in `functions.exec` can be recognized by name. When an opaque wrapper
+is the sole pending call, completion events before its matching result can identify
+child tools. Repeated event IDs are ignored. If multiple distinct tools share an output,
+their invocations are counted while the shared cost stays with the wrapper.
+The detail view reads only selected threads and uses a separate in-memory cursor.
+
 ## Original macOS and Linux launcher
 
 OpenAI's Codex coding agent, speaking the **Responses API over a WebSocket**. Captured as a

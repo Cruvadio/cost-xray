@@ -159,3 +159,181 @@ def test_zstd(tmp_path):
     os.utime(path, (100, 100))
     [report] = desktop.DesktopSource(tmp_path).snapshot()['sessions']
     assert report['totals']['count'] == 1
+
+
+def _item(kind, **kwargs):
+    return _line('response_item', type=kind, **kwargs)
+
+
+def _assert_balanced(call):
+    sums = desktop.totals(call['breakdown'])
+    for field in ('fresh', 'cached', 'output', 'reasoning', 'usd'):
+        assert sums[field] == pytest.approx(call[field])
+    assert all(min(p['fresh'], p['cached'], p['output']) >= 0 for p in call['breakdown'])
+
+
+def test_details_opt_in_scoped_and_joined_across_appends(tmp_path):
+    path, sid = _log(tmp_path)
+    other, oid = _log(tmp_path)
+    _append(other, _record(oid))
+    _append(path, _item('additional_tools', tools=[
+        dict(type='namespace', name='mcp__docs', tools=[
+            dict(type='function', name='search', description='PRIVATE schema'),
+        ]),
+    ]) + _item('message', role='developer', content=[
+        dict(type='input_text', text='PRIVATE developer'),
+        dict(type='input_text', text='<tools>\n- mcp__files: PRIVATE server\n</tools>'),
+    ]) + _item('message', role='user', content='# AGENTS.md instructions PRIVATE')
+        + _item('message', role='user', content='PRIVATE message')
+        + _item('function_call', namespace='mcp__docs', name='search', call_id='q',
+                arguments='PRIVATE query') + _record(sid) * 2)
+    source = desktop.DesktopSource(tmp_path)
+    overview = source.snapshot()
+    assert all('breakdown' not in s['calls'][0] for s in overview['sessions'])
+    detailed = source.with_details(thread_ids={sid})
+    data = detailed.snapshot()
+    assert data['attribution']['estimated']
+    [chat] = data['sessions']
+    [first] = chat['calls']
+    _assert_balanced(first)
+    assert {p['name'] for p in first['breakdown'] if p['category'] == 'instructions'} == {
+        'Base instructions', 'Developer', 'AGENTS.md',
+    }
+    parts = {p['part']: p for p in first['breakdown'] if p['name'] == 'mcp__docs__search'}
+    assert parts['schema']['cached'] + parts['schema']['fresh'] > 0
+    assert parts['arguments']['output'] == 3
+    assert parts['arguments']['fresh'] == parts['arguments']['cached'] == 0
+    assert parts['arguments']['invocations'] == 1
+    assert any(p.get('server') == 'files' and p['part'] == 'schema' for p in first['breakdown'])
+
+    packet = _item('function_call_output', call_id='q', output=[
+        dict(type='input_text', text='PRIVATE result'),
+    ]) + _item('message', role='assistant', content='PRIVATE final') + _record(sid, 'r2')
+    _append(path, packet[:-8])
+    assert detailed.snapshot() == data
+    _append(path, packet[-8:])
+    current = detailed.snapshot()
+    [chat] = current['sessions']
+    assert chat['calls'][0] == first
+    last = chat['calls'][1]
+    _assert_balanced(last)
+    result = next(p for p in last['breakdown'] if p['part'] == 'result')
+    assert (result['name'], result['server']) == ('mcp__docs__search', 'docs')
+    assert result['fresh'] > 0
+    assert not any(p['invocations'] for p in last['breakdown'])
+    assert 'PRIVATE' not in json.dumps(current)
+    assert 'PRIVATE' not in repr(detailed._files)
+    assert current == source.with_details(thread_ids={sid}).snapshot()
+
+
+def test_breakdown_cache_boundary_and_hidden_tokens(monkeypatch):
+    from cost_xray import desktop_breakdown as db
+
+    monkeypatch.setattr(db, 'ntok', lambda x: len(x or ''))
+    trace = db.Attribution({'base_instructions': {'text': 'ABCD'}})
+    trace.item(dict(type='message', role='user', content='123456'))
+    trace.item(dict(type='reasoning', encrypted_content='Z' * 10000))
+    trace.item(dict(type='message', role='assistant', content='abc'))
+    rows = {p['name']: p for p in trace.finish((10, 7, 8, 5, 0))}
+    assert rows['Base instructions']['cached'] == 4
+    assert rows['User']['cached'] == rows['User']['fresh'] == 3
+    assert rows['Assistant']['output'] == 3
+    assert rows['Reasoning']['reasoning'] == rows['Reasoning']['output'] == 5
+    assert len(rows) == 4
+    # Apply the cached boundary after scaling an overlong reconstructed context.
+    rows = trace.finish((3, 2, 0, 0, 0))
+    assert sum(r['cached'] for r in rows) == 2
+    assert sum(r['fresh'] for r in rows) == 1
+
+
+def test_details_reset_history_on_compaction(tmp_path):
+    path, sid = _log(tmp_path)
+    _append(path, _item('custom_tool_call', name='exec', call_id='a',
+                        input='await tools.exec_command({})')
+            + _record(sid)
+            + _item('custom_tool_call_output', call_id='a', output='PRIVATE' * 100)
+            + _record(sid, 'r2')
+            + _line('compacted', replacement_history=[
+                dict(type='compaction', encrypted_content='PRIVATE' * 100),
+                dict(type='function_call', name='retained', arguments='{}', call_id='b'),
+            ])
+            + _item('function_call_output', call_id='b', output='retained response')
+            + _record(sid, 'r3', model='no-price'))
+    [chat] = desktop.DesktopSource(tmp_path, details=True).snapshot()['sessions']
+    first, second, third = chat['calls']
+    for call in (first, second, third):
+        _assert_balanced(call)
+    assert any(p['name'] == 'exec_command' and p['part'] == 'result' for p in second['breakdown'])
+    assert all(p['name'] != 'exec_command' for p in third['breakdown'])
+    assert any(p['name'] == 'retained' and p['part'] == 'result' for p in third['breakdown'])
+    assert any(p['category'] == 'unattributed' for p in third['breakdown'])
+    assert not any(p['invocations'] or p['usd'] is not None for p in third['breakdown'])
+
+
+@pytest.mark.parametrize('modern', [True, False])
+def test_details_cli_legacy_repeated_totals_and_unknown_results(tmp_path, monkeypatch, capsys, modern):
+    monkeypatch.setenv('CODEX_HOME', str(tmp_path))
+    path, sid = _log(tmp_path / 'sessions')
+    _append(path, _item('function_call_output', call_id='missing', output='PRIVATE')
+            + _item('function_call', name='shell', call_id='c', arguments='PRIVATE')
+            + _legacy(1) * 2 + (_record(sid) if modern else b''))
+    before = path.read_bytes()
+    assert cli.main(['desktop', '--json', '--details', '--thread', sid]) == 0
+    out = capsys.readouterr().out
+    assert 'PRIVATE' not in out
+    [call] = json.loads(out)['sessions'][0]['calls']
+    _assert_balanced(call)
+    assert sum(p['invocations'] for p in call['breakdown']) == 1
+    assert any(p['name'] == 'Unmatched tool result' for p in call['breakdown'])
+    assert path.read_bytes() == before
+
+
+def _completed(sid, kind, uid, **fields):
+    return _line('event_msg', type='item_completed', thread_id=sid, turn_id='t1',
+                 item=dict(type=kind, id=uid, **fields))
+
+
+@pytest.mark.parametrize('mixed', [True, False])
+def test_nested_metadata_resolves_only_at_matching_result(tmp_path, mixed):
+    path, sid = _log(tmp_path)
+    _append(path, _item('custom_tool_call', name='exec', call_id='wrapped',
+                        input='await helper()') + _record(sid))
+    source = desktop.DesktopSource(tmp_path, details=True)
+    before = source.snapshot()
+    mcp = _completed(sid, 'McpToolCall', 'child', server='my-server', tool='docs.search',
+                     arguments={'query': 'PRIVATE'}, result='PRIVATE' * 1000)
+    _append(path, mcp * 2 + _completed('other', 'FileChange', 'wrong'))
+    if mixed:
+        _append(path, _completed(sid, 'CommandExecution', 'other'))
+    assert source.snapshot() == before
+    _append(path, _item('custom_tool_call_output', call_id='wrapped', output='actual result')
+            + _record(sid, 'r2'))
+    snapshot = source.snapshot()
+    assert snapshot == desktop.DesktopSource(tmp_path, details=True).snapshot()
+    assert 'PRIVATE' not in json.dumps(snapshot)
+    [chat] = snapshot['sessions']
+    first, second = chat['calls']
+    _assert_balanced(first)
+    _assert_balanced(second)
+    uses = {p['name']: p['invocations'] for p in first['breakdown'] if p['invocations']}
+    method = 'mcp__my_server__docs_search'
+    assert uses == ({method: 1, 'exec_command': 1} if mixed else {method: 1})
+    expected = 'functions.exec' if mixed else method
+    assert next(p['name'] for p in first['breakdown'] if p['part'] == 'arguments' and p['output']) == expected
+    assert next(p['name'] for p in second['breakdown'] if p['part'] == 'result') == expected
+    assert next(p['name'] for p in second['breakdown'] if p['part'] == 'arguments') == expected
+    assert next(p['name'] for p in before['sessions'][0]['calls'][0]['breakdown']
+                if p['invocations']) == 'functions.exec'
+
+
+def test_parallel_wrappers_never_share_child_metadata(tmp_path):
+    path, sid = _log(tmp_path)
+    for cid in ('a', 'b'):
+        _append(path, _item('custom_tool_call', name='exec', call_id=cid, input='helper()'))
+    _append(path, _record(sid) + _completed(sid, 'FileChange', 'event'))
+    for cid in ('b', 'a'):
+        _append(path, _item('custom_tool_call_output', call_id=cid, output='content'))
+    _append(path, _record(sid, 'r2'))
+    [chat] = desktop.DesktopSource(tmp_path, details=True).snapshot()['sessions']
+    assert {p['name'] for c in chat['calls'] for p in c['breakdown']
+            if p['category'] == 'tools'} == {'functions.exec'}

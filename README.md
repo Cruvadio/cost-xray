@@ -38,7 +38,9 @@ For Codex Desktop, `cx desktop` reads usage counters from existing local session
 .\.venv\Scripts\cx.exe desktop
 ```
 
-The Desktop view groups calls by project, chat and turn. Use `--limit 5` for the five most recently updated chats or `--thread UUID --json` for a single snapshot. USD amounts are estimates at API rates. Subscription charges and per-tool attribution are unavailable in these counters.
+The Desktop view groups calls by project, chat and turn. Use `--limit 5` for the five most recently updated chats or `--thread UUID --json` for a single snapshot.
+Press **b** on a row to estimate costs by instruction source, MCP server and tool, or run `cx desktop --limit 1 --json --details`.
+This reads message and tool content locally. Reports include names and counts without message bodies or tool arguments. Category shares are estimates. USD amounts use API rates and do not reflect subscription charges.
 
 The service commands and forward proxy instructions below apply to the original macOS/Linux installer.
 
