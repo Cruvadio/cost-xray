@@ -25,14 +25,15 @@ foreach ($directory in @($venv, $scripts)) {
 if (-not (Test-Path -LiteralPath (Join-Path $venv 'pyvenv.cfg') -PathType Leaf)) {
     throw 'Missing .venv\pyvenv.cfg. Cannot verify the local installation.'
 }
-if (Test-Path -LiteralPath $cx -PathType Leaf) {
+foreach ($launcher in @($cx, (Join-Path $scripts 'cx-gui.exe'))) {
+    if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { continue }
     # A running dashboard or capture can block uv from replacing the launcher.
     # Opening for write detects a mapped executable even if Windows permits reads.
     try {
-        [IO.File]::Open($cx, 'Open', 'ReadWrite', 'None').Dispose()
+        [IO.File]::Open($launcher, 'Open', 'ReadWrite', 'None').Dispose()
     }
     catch {
-        throw "Cannot replace $cx. Close any open cx.exe windows and check file permissions, then retry."
+        throw "Cannot replace $launcher. Close cx.exe windows, quit the dashboard from the system tray and check file permissions, then retry."
     }
 }
 $uv = Get-Command uv -CommandType Application -ErrorAction Stop
@@ -70,8 +71,13 @@ if ($package -eq 'current') {
     $json = & $cx @prefix service status --json
     if ($LASTEXITCODE -ne 0) { throw 'Cannot determine background process ownership.' }
     $status = ConvertFrom-Json -InputObject ($json -join [Environment]::NewLine)
-    if ($status.running -isnot [bool] -or $status.owned -isnot [bool] -or $status.autostart -isnot [string] -or
-        $status.autostart -notin @('enabled', 'disabled', 'other', 'unsupported')) {
+    # Versions before the dashboard only report the worker's startup setting.
+    $guiStartup = 'unsupported'
+    if ($status.PSObject.Properties['gui_autostart']) { $guiStartup = $status.gui_autostart }
+    $states = @('enabled', 'disabled', 'other', 'unsupported')
+    if ($status.running -isnot [bool] -or $status.owned -isnot [bool] -or
+        $status.autostart -isnot [string] -or $status.autostart -cnotin $states -or
+        $guiStartup -isnot [string] -or $guiStartup -cnotin $states) {
         throw 'Unexpected background status. Package is unchanged.'
     }
     if ($status.running -and $status.owned) {
@@ -82,6 +88,10 @@ if ($package -eq 'current') {
     if (-not $PrepareUpdate -and $status.autostart -eq 'enabled') {
         & $cx @prefix autostart off
         if ($LASTEXITCODE -ne 0) { throw 'Cannot disable local autostart.' }
+    }
+    if (-not $PrepareUpdate -and $guiStartup -eq 'enabled') {
+        & $cx @prefix gui-startup off
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot disable local dashboard autostart.' }
     }
 }
 if ($PrepareUpdate) { return $restart }

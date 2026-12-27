@@ -9,6 +9,7 @@ import pytest
 _RUN = r'Software\Microsoft\Windows\CurrentVersion\Run'
 _DIR = r'C:\Проекты\Xray & tools\.venv\Scripts'
 _COMMAND = f'"{_DIR}\\pythonw.exe" -I -m cost_xray.background'
+_GUI_COMMAND = f'"{_DIR}\\pythonw.exe" -I -m cost_xray.gui --tray'
 
 
 class _Launcher(PureWindowsPath):
@@ -84,11 +85,63 @@ def test_opt_in_and_removal_are_idempotent(registry):
     assert registry.changes == ['set', 'delete']
 
 
+def test_tray_and_background_startup_are_independent(registry):
+    from cost_xray import autostart
+
+    assert autostart.gui_status() == 'disabled'
+    autostart.set_gui_enabled(False)
+    assert registry.entries is None
+    autostart.set_gui_enabled(True)
+    autostart.set_gui_enabled(True)
+    assert autostart.gui_status() == 'enabled'
+    assert autostart.status() == 'disabled'
+    autostart.set_enabled(True)
+    assert registry.entries == {
+        'CostXrayDashboard': (_GUI_COMMAND, registry.REG_SZ),
+        'CostXray': (_COMMAND, registry.REG_SZ),
+    }
+    autostart.set_gui_enabled(False)
+    autostart.set_gui_enabled(False)
+    assert autostart.gui_status() == 'disabled'
+    assert autostart.status() == 'enabled'
+    assert registry.changes == ['set', 'set', 'delete']
+
+
+def test_gui_startup_cli_controls_its_own_entry(registry, capsys):
+    from cost_xray import cli
+
+    for action, expected in [('status', 'disabled'), ('on', 'enabled'), ('off', 'disabled')]:
+        assert cli.main(['gui-startup', action]) == 0
+        assert capsys.readouterr().out.strip() == f'Dashboard startup: {expected}'
+    assert registry.changes == ['set', 'delete']
+
+
+@pytest.mark.parametrize('existing', [
+    (_GUI_COMMAND.replace(_DIR, r'D:\Other\.venv\Scripts'), 1),
+    (_GUI_COMMAND.removesuffix(' --tray'), 1),
+    (_GUI_COMMAND, 2),
+    (_COMMAND, 1),
+])
+def test_foreign_dashboard_registration_is_preserved(registry, existing):
+    from cost_xray import autostart
+
+    registry.entries = {'CostXrayDashboard': existing}
+    assert autostart.gui_status() == 'other'
+    for enabled in (True, False):
+        with pytest.raises(RuntimeError, match='CostXrayDashboard'):
+            autostart.set_gui_enabled(enabled)
+    autostart.set_enabled(True)
+    autostart.set_enabled(False)
+    assert registry.entries == {'CostXrayDashboard': existing}
+
+
 def test_requires_explicit_boolean(registry):
     from cost_xray import autostart
 
     with pytest.raises(RuntimeError, match='enable or disable'):
         autostart.set_enabled('false')
+    with pytest.raises(RuntimeError, match='enable or disable'):
+        autostart.set_gui_enabled('false')
     assert registry.entries is None
 
 
@@ -140,8 +193,11 @@ def test_windows_only(monkeypatch):
 
     monkeypatch.setattr(autostart, 'winreg', None)
     assert autostart.status() == 'unsupported'
+    assert autostart.gui_status() == 'unsupported'
     with pytest.raises(RuntimeError, match='Windows'):
         autostart.set_enabled(True)
+    with pytest.raises(RuntimeError, match='Windows'):
+        autostart.set_gui_enabled(True)
 
 
 def test_access_errors_propagate(registry, monkeypatch):

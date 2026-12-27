@@ -40,6 +40,9 @@ dependencies = [
 [project.scripts]
 cx = "cost_xray.cli:main"
 
+[project.gui-scripts]
+cx-gui = "cost_xray.gui:main"
+
 [project.urls]
 Homepage = "https://github.com/tigerless-labs/cost-xray"
 Repository = "https://github.com/tigerless-labs/cost-xray"
@@ -58,6 +61,7 @@ tui = [
 windows = [
     "backports.zstd>=1.0; python_version < '3.14'",
     "mitmproxy>=12.3,<13",
+    "PySide6-Essentials>=6.8,<7; sys_platform == 'win32'",
     "textual>=8,<9",
 ]
 

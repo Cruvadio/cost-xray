@@ -27,3 +27,4 @@ transparency:
   including the local CA used for locked-endpoint agents.
 - **tiktoken** — https://github.com/openai/tiktoken — MIT License.
 - **rich** / **textual** — https://github.com/Textualize — MIT License.
+- **PySide6-Essentials** / **shiboken6** — https://pypi.org/project/PySide6-Essentials/ — Qt for Python, installed with the Windows dashboard. See the license files in the installed distributions.

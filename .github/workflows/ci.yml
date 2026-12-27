@@ -14,6 +14,7 @@ jobs:
     runs-on: windows-latest
     env:
       PYTHONUTF8: "1"
+      QT_QPA_PLATFORM: offscreen
       COST_XRAY_LIVE: "0"
     steps:
       - uses: actions/checkout@v4
@@ -23,6 +24,7 @@ jobs:
       - run: python -m pip install uv
       - run: .\install.ps1 -Dev
       - run: .\.venv\Scripts\cx.exe status
+      - run: .\.venv\Scripts\cx.exe gui --help
       - run: .\.venv\Scripts\python.exe -m pytest -ra
       - name: Check upgrade and removal in an isolated profile
         shell: pwsh
@@ -42,6 +44,7 @@ jobs:
             if (!$state.running -or !$state.owned) { throw 'Worker failed to restart' }
             .\uninstall.ps1
             if (Test-Path -LiteralPath $cx) { throw 'Launcher still installed' }
+            if (Test-Path -LiteralPath '.\.venv\Scripts\cx-gui.exe') { throw 'GUI launcher still installed' }
             if ((Get-Content -LiteralPath $sentinel -Raw) -ne 'preserve') { throw 'Report lost' }
           } finally {
             if (Test-Path -LiteralPath $cx) { & $cx stop }

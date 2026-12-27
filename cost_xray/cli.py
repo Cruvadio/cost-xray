@@ -17,6 +17,7 @@ _UPSTREAM = 'https://api.anthropic.com'
 _HELP = """usage: cx [command] [options]
 
   cx               open the live cost dashboard
+  cx gui [--tray]  open the Windows dashboard or start in the system tray
   cx claude        run native Claude Code with local capture for this run
   cx codex         run native Codex CLI (ChatGPT login) with local capture
   cx codex --api   use the OpenAI API endpoint for API-key authentication
@@ -28,6 +29,7 @@ _HELP = """usage: cx [command] [options]
   cx restart       restart the worker and scan for missed updates
   cx service status [--json]      inspect the report worker
   cx autostart on|off|status      manage Windows logon startup
+  cx gui-startup on|off|status    manage dashboard startup in the tray
   cx prune --older-than DAYS [--apply]  preview or remove old raw captures
 
 Capture stores request and response content under ~/.cost-xray/sessions.
@@ -147,8 +149,8 @@ def _manage(args):
     service = commands.add_parser('service')
     service.add_argument('action', choices=['status'])
     service.add_argument('--json', action='store_true')
-    startup = commands.add_parser('autostart')
-    startup.add_argument('action', choices=['on', 'off', 'status'])
+    for action in ('autostart', 'gui-startup'):
+        commands.add_parser(action).add_argument('action', choices=['on', 'off', 'status'])
     prune = commands.add_parser('prune', allow_abbrev=False,
                                 description='Keep reports and remove expired CLI captures.')
     prune.add_argument('--older-than', type=int, required=True, metavar='DAYS')
@@ -156,7 +158,12 @@ def _manage(args):
     options = parser.parse_args(args)
     if options.command == 'service':
         state = background.status()
+        state['gui_autostart'] = autostart.gui_status()
         print(json.dumps(state) if options.json else background.describe(state))
+    elif options.command == 'gui-startup':
+        if options.action != 'status':
+            autostart.set_gui_enabled(options.action == 'on')
+        print(f'Dashboard startup: {autostart.gui_status()}')
     elif options.command == 'autostart':
         if options.action != 'status':
             autostart.set_enabled(options.action == 'on')
@@ -188,7 +195,16 @@ def main(argv=None):
     if args == ['--version']:
         print(__version__)
         return 0
-    if args and args[0] in ('start', 'stop', 'restart', 'autostart', 'service', 'prune'):
+    if args and args[0] == 'gui':
+        try:
+            from cost_xray.gui import main as gui
+        except ModuleNotFoundError as exc:
+            if exc.name != 'PySide6':
+                raise
+            print('cx: run install.ps1 to install the Windows dashboard', file=sys.stderr)
+            return 1
+        return gui(args[1:])
+    if args and args[0] in ('start', 'stop', 'restart', 'autostart', 'gui-startup', 'service', 'prune'):
         import portalocker
         try:
             return _manage(args)

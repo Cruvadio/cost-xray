@@ -10,7 +10,9 @@ except ImportError:
     winreg = None
 
 _RUN = r'Software\Microsoft\Windows\CurrentVersion\Run'
-_NAME = 'CostXray'
+_WORKER = 'CostXray'
+_GUI = 'CostXrayDashboard'
+_MODULES = {_WORKER: 'cost_xray.background', _GUI: 'cost_xray.gui --tray'}
 
 
 def _pythonw():
@@ -20,13 +22,13 @@ def _pythonw():
     return Path(sys.executable).with_name('pythonw.exe')
 
 
-def _command(launcher):
-    return f'"{launcher}" -I -m cost_xray.background'
+def _command(name, launcher):
+    return f'"{launcher}" -I -m {_MODULES[name]}'
 
 
-def _state(key, command):
+def _state(key, name, command):
     try:
-        value, kind = winreg.QueryValueEx(key, _NAME)
+        value, kind = winreg.QueryValueEx(key, name)
     except FileNotFoundError:
         return 'disabled'
     if kind == winreg.REG_SZ and value == command:
@@ -34,19 +36,19 @@ def _state(key, command):
     return 'other'
 
 
-def status() -> str:
+def _status(name: str) -> str:
     """Report registration, without creating the Run key or starting a job."""
     if winreg is None:
         return 'unsupported'
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN, 0,
                             winreg.KEY_QUERY_VALUE) as key:
-            return _state(key, _command(_pythonw()))
+            return _state(key, name, _command(name, _pythonw()))
     except FileNotFoundError:
         return 'disabled'
 
 
-def set_enabled(enabled: bool) -> None:
+def _set_enabled(name: str, enabled: bool) -> None:
     """Change only a missing entry or one matching our exact command."""
     if winreg is None:
         raise RuntimeError('Logon registration requires Windows.')
@@ -55,7 +57,7 @@ def set_enabled(enabled: bool) -> None:
 
     access = winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE
     launcher = _pythonw()
-    command = _command(launcher)
+    command = _command(name, launcher)
     if enabled:
         # Windows Run accepts at most 260 UTF-16 code units, including args.
         if len(command.encode('utf-16-le')) > 260 * 2:
@@ -70,10 +72,27 @@ def set_enabled(enabled: bool) -> None:
             return
 
     with handle as key:
-        state = _state(key, command)
+        state = _state(key, name, command)
         if state == 'other':
-            raise RuntimeError('Another installation owns the CostXray entry.')
+            raise RuntimeError(f'Another installation owns the {name} entry.')
         if enabled and state == 'disabled':
-            winreg.SetValueEx(key, _NAME, 0, winreg.REG_SZ, command)
+            winreg.SetValueEx(key, name, 0, winreg.REG_SZ, command)
         elif not enabled and state == 'enabled':
-            winreg.DeleteValue(key, _NAME)
+            winreg.DeleteValue(key, name)
+
+
+def status() -> str:
+    return _status(_WORKER)
+
+
+def set_enabled(enabled: bool) -> None:
+    _set_enabled(_WORKER, enabled)
+
+
+def gui_status() -> str:
+    return _status(_GUI)
+
+
+def set_gui_enabled(enabled: bool) -> None:
+    """Control tray startup independently of the background report worker."""
+    _set_enabled(_GUI, enabled)

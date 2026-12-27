@@ -28,17 +28,24 @@ For Codex Desktop, `cx desktop` reads usage counters from existing local session
 
 ```powershell
 .\install.ps1
+# Open the native dashboard, or add --tray for a hidden start
+.\.venv\Scripts\cx-gui.exe
 # Pick one command for the agent and authentication method you already use
 .\.venv\Scripts\cx.exe codex        # ChatGPT login
 .\.venv\Scripts\cx.exe codex --api  # OpenAI API key
 .\.venv\Scripts\cx.exe claude
-# Open the dashboard in another terminal in this directory
+# Open the terminal dashboard in another terminal in this directory
 .\.venv\Scripts\cx.exe
 # View recent Codex Desktop sessions directly, or press d in the dashboard
 .\.venv\Scripts\cx.exe desktop
 ```
 
-The Desktop view groups calls by project, chat and turn. Use `--limit 5` for the five most recently updated chats or `--thread UUID --json` for a single snapshot.
+The [Windows dashboard](docs/windows.md#графический-интерфейс) combines Codex Desktop usage with saved CLI reports.
+Filter by time, source, project and model, switch between USD and tokens, inspect a session or export the filtered calls to CSV.
+Use `cx gui` to open the same window. Closing it normally hides it in the tray.
+Set `cx gui-startup on` or `off` to manage tray startup at sign-in independently of the CLI worker.
+
+The terminal Desktop view groups calls by project, chat and turn. Use `--limit 5` for the five most recently updated chats or `--thread UUID --json` for a single snapshot.
 Press **b** on a row to estimate costs by instruction source, MCP server and tool, or run `cx desktop --limit 1 --json --details`.
 This reads message and tool content locally. Reports include names and counts without message bodies or tool arguments. Category shares are estimates. USD amounts use API rates and do not reflect subscription charges.
 
@@ -46,7 +53,7 @@ Run `cx start` to share a report worker across CLI captures and recover missed r
 `cx service status`, `cx restart` and `cx stop` manage that worker. Capture still requires an explicit `cx claude` or `cx codex` launch.
 Logon startup is opt-in via `cx autostart on`. Use `cx autostart off` to unregister.
 `cx prune --older-than 30` previews raw CLI data eligible for removal. Only `--apply` removes data.
-Close active cx windows before updating with `.\install.ps1` or removing the package with `.\uninstall.ps1`. Both preserve reports.
+Exit the dashboard via the tray menu and close active cx windows before updating with `.\install.ps1` or removing the package with `.\uninstall.ps1`. Both preserve reports.
 
 The service commands and forward proxy instructions below apply to the original macOS/Linux installer.
 
