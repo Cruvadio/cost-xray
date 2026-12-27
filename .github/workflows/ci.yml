@@ -24,6 +24,28 @@ jobs:
       - run: .\install.ps1 -Dev
       - run: .\.venv\Scripts\cx.exe status
       - run: .\.venv\Scripts\python.exe -m pytest -ra
+      - name: Check upgrade and removal in an isolated profile
+        shell: pwsh
+        run: |
+          $env:USERPROFILE = Join-Path $env:RUNNER_TEMP 'Xray test profile'
+          $env:HOME = $env:USERPROFILE
+          $reports = Join-Path $env:HOME '.cost-xray\sessions'
+          New-Item -ItemType Directory -Force $reports | Out-Null
+          $sentinel = Join-Path $reports 'preserve.txt'
+          Set-Content -LiteralPath $sentinel -Value 'preserve' -NoNewline
+          $cx = '.\.venv\Scripts\cx.exe'
+          try {
+            & $cx start
+            if ($LASTEXITCODE) { throw 'Worker failed to start' }
+            .\install.ps1 -Dev
+            $state = & $cx service status --json | ConvertFrom-Json
+            if (!$state.running -or !$state.owned) { throw 'Worker failed to restart' }
+            .\uninstall.ps1
+            if (Test-Path -LiteralPath $cx) { throw 'Launcher still installed' }
+            if ((Get-Content -LiteralPath $sentinel -Raw) -ne 'preserve') { throw 'Report lost' }
+          } finally {
+            if (Test-Path -LiteralPath $cx) { & $cx stop }
+          }
 
   lint:
     runs-on: ubuntu-latest

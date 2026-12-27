@@ -131,7 +131,13 @@ def _session_component(value) -> str:
 
 def _session_dir(flow, body) -> pathlib.Path:
     agent = _agent_for(flow)
-    d = SESSIONS / agent / _session_component(_session_id(flow, body))
+    sid = _session_component(_session_id(flow, body))
+    d = SESSIONS / agent / sid
+    # A resumed capture must never replace a report whose raw data expired.
+    generation = 0
+    while (d / '.pruned').is_file():
+        generation += 1
+        d = SESSIONS / agent / _session_component(f'{sid}.resume-{generation}')
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -264,6 +270,13 @@ def _ensure_consumer() -> _Materializer:
 
 
 def _signal_materialize() -> None:
+    if os.name == 'nt':
+        try:
+            from cost_xray.background import notify
+            if notify(OUT):
+                return
+        except ImportError:
+            pass  # Standalone mitmproxy addon without the Windows launcher.
     try:
         _ensure_consumer().send(1)
     except Exception:

@@ -1,6 +1,7 @@
 """Explicit, per-invocation capture for native Windows terminals."""
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import os
@@ -13,7 +14,7 @@ from pathlib import Path
 from cost_xray import __version__
 
 _UPSTREAM = 'https://api.anthropic.com'
-_HELP = """usage: cx [claude | codex | desktop | status | refresh | --version]
+_HELP = """usage: cx [command] [options]
 
   cx               open the live cost dashboard
   cx claude        run native Claude Code with local capture for this run
@@ -22,6 +23,12 @@ _HELP = """usage: cx [claude | codex | desktop | status | refresh | --version]
   cx desktop       view local Codex Desktop usage (no proxy, see --help)
   cx status        show stored sessions and estimated API costs
   cx refresh       rebuild stale reports from saved captures
+  cx start         start one background report worker for this user
+  cx stop          stop the worker and keep existing reports
+  cx restart       restart the worker and scan for missed updates
+  cx service status [--json]      inspect the report worker
+  cx autostart on|off|status      manage Windows logon startup
+  cx prune --older-than DAYS [--apply]  preview or remove old raw captures
 
 Capture stores request and response content under ~/.cost-xray/sessions.
 Only start capture for work you want to record.
@@ -87,8 +94,9 @@ async def _capture(command, upstream=_UPSTREAM, *, codex_path=None):
     from mitmproxy.tools.dump import DumpMaster
 
     from cost_xray import addon
+    from cost_xray.background import capture_guard
 
-    with tempfile.TemporaryDirectory(prefix='cx-proxy-') as confdir:
+    with capture_guard(), tempfile.TemporaryDirectory(prefix='cx-proxy-') as confdir:
         options = Options(
             mode=[f'reverse:{upstream}'], listen_host='127.0.0.1',
             listen_port=0, confdir=confdir,
@@ -107,7 +115,10 @@ async def _capture(command, upstream=_UPSTREAM, *, codex_path=None):
 
 
 def _status():
+    from cost_xray import background
+
     root = Path.home() / '.cost-xray' / 'sessions'
+    print(background.describe(background.status()))
     print(f'Capture is per invocation. Reports: {root}')
     count = 0
     for report in sorted(root.glob('*/*/summary.json')):
@@ -126,6 +137,49 @@ def _status():
     print(f'Saved reports: {count} (estimated API prices)')
 
 
+def _manage(args):
+    from cost_xray import autostart, background
+
+    parser = argparse.ArgumentParser(prog='cx')
+    commands = parser.add_subparsers(dest='command', required=True)
+    for action in ('start', 'stop', 'restart'):
+        commands.add_parser(action)
+    service = commands.add_parser('service')
+    service.add_argument('action', choices=['status'])
+    service.add_argument('--json', action='store_true')
+    startup = commands.add_parser('autostart')
+    startup.add_argument('action', choices=['on', 'off', 'status'])
+    prune = commands.add_parser('prune', allow_abbrev=False,
+                                description='Keep reports and remove expired CLI captures.')
+    prune.add_argument('--older-than', type=int, required=True, metavar='DAYS')
+    prune.add_argument('--apply', action='store_true', help='Delete eligible raw data permanently')
+    options = parser.parse_args(args)
+    if options.command == 'service':
+        state = background.status()
+        print(json.dumps(state) if options.json else background.describe(state))
+    elif options.command == 'autostart':
+        if options.action != 'status':
+            autostart.set_enabled(options.action == 'on')
+        print(f'Logon startup: {autostart.status()}')
+    elif options.command == 'prune':
+        from cost_xray import retention
+
+        if options.older_than < 1:
+            prune.error('Specify at least one day.')
+        root = Path.home() / '.cost-xray' / 'sessions'
+        if options.apply:
+            with background.capture_guard(cleanup=True):
+                stats = retention.prune(root, options.older_than, apply=True)
+        else:
+            stats = retention.prune(root, options.older_than)
+        label = 'Removed' if options.apply else 'Preview only. Eligible'
+        print(f"{label}: {stats['sessions']} sessions, {stats['bytes']} bytes. "
+              f"Skipped: {stats['skipped']}. Reports retained.")
+    else:
+        print(background.describe(background.control(options.command)))
+    return 0
+
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if args in (['-h'], ['--help']):
@@ -134,6 +188,13 @@ def main(argv=None):
     if args == ['--version']:
         print(__version__)
         return 0
+    if args and args[0] in ('start', 'stop', 'restart', 'autostart', 'service', 'prune'):
+        import portalocker
+        try:
+            return _manage(args)
+        except (OSError, ValueError, OverflowError, RuntimeError, portalocker.exceptions.LockException) as exc:
+            print(f'cx: {exc}', file=sys.stderr)
+            return 1
     desktop_view = args[:1] == ['desktop']
     if not desktop_view:
         # Avoid automatic count_tokens calls when processing captured requests.

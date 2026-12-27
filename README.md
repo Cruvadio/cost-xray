@@ -19,7 +19,7 @@ cost-xray captures the actual local API traffic for Claude Code and Codex, then 
 </table>
 </div>
 
-## Windows 11 MVP
+## Windows 11
 
 This fork adds per-session capture for native Claude Code and Codex CLI on Windows with Python 3.12 and uv.
 See the [Windows guide](docs/windows.md) and [implementation plan](WINDOWS_ROADMAP.md).
@@ -41,6 +41,12 @@ For Codex Desktop, `cx desktop` reads usage counters from existing local session
 The Desktop view groups calls by project, chat and turn. Use `--limit 5` for the five most recently updated chats or `--thread UUID --json` for a single snapshot.
 Press **b** on a row to estimate costs by instruction source, MCP server and tool, or run `cx desktop --limit 1 --json --details`.
 This reads message and tool content locally. Reports include names and counts without message bodies or tool arguments. Category shares are estimates. USD amounts use API rates and do not reflect subscription charges.
+
+Run `cx start` to share a report worker across CLI captures and recover missed reports.
+`cx service status`, `cx restart` and `cx stop` manage that worker. Capture still requires an explicit `cx claude` or `cx codex` launch.
+Logon startup is opt-in via `cx autostart on`. Use `cx autostart off` to unregister.
+`cx prune --older-than 30` previews raw CLI data eligible for removal. Only `--apply` removes data.
+Close active cx windows before updating with `.\install.ps1` or removing the package with `.\uninstall.ps1`. Both preserve reports.
 
 The service commands and forward proxy instructions below apply to the original macOS/Linux installer.
 

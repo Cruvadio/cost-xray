@@ -6,12 +6,10 @@ import pathlib
 
 import portalocker
 
-from cost_xray import adapters, count_tokens, raw_codec
+from cost_xray import LOGIC_VERSION, adapters, count_tokens, raw_codec
 from cost_xray.adapters import anthropic as _anthropic
 from cost_xray.classify import reconcile_turn, rollup
 from cost_xray.cost import cache_write_rate, rates
-
-LOGIC_VERSION = 13
 
 
 def _exact_pins(obj, evs, model, agent, path):

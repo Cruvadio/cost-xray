@@ -30,7 +30,7 @@ def capture_broken_sessions(root=ROOT):
     out = []
     for meta in root.glob("*/*/meta.json"):
         d = meta.parent
-        if (d / "raw.jsonl").exists():
+        if (d / "raw.jsonl").exists() or (d / ".pruned").is_file():
             continue
         try:
             n_turns = json.loads(meta.read_text(encoding="utf-8")).get("n_turns", 0)

@@ -1,5 +1,5 @@
 mitmproxy>=10
-portalocker>=3.2,<5
+portalocker[win32]>=3.2,<5
 tomli>=2; python_version < "3.11"
 tiktoken>=0.7
 rich>=13
