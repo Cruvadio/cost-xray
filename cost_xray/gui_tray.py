@@ -14,6 +14,8 @@ from PySide6.QtGui import QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QMainWindow, QMenu, QSystemTrayIcon
 
+from cost_xray import runtime
+
 
 class Tray(QObject):
     refresh_requested = Signal()
@@ -116,6 +118,25 @@ def _notify(name):
     return True
 
 
+def _instance_scope() -> tuple[Path, str]:
+    root = Path.home() / '.cost-xray'
+    profile = os.path.normcase(os.path.abspath(root))
+    scope = profile + '\0' + runtime.installation_id(sys.prefix)
+    return root, hashlib.sha256(os.fsencode(scope)).hexdigest()[:24]
+
+
+def window_running() -> bool:
+    """Check only this installation's lock, without creating files or raising the GUI."""
+    root, suffix = _instance_scope()
+    try:
+        with portalocker.Lock(root / f'gui-{suffix}.lock', mode='r+b', timeout=0):
+            return False
+    except FileNotFoundError:
+        return False
+    except portalocker.exceptions.AlreadyLocked:
+        return True
+
+
 class SingleInstance(QObject):
     """A file lock selects one owner even when Windows shares the pipe."""
 
@@ -123,10 +144,7 @@ class SingleInstance(QObject):
 
     def __init__(self):
         super().__init__()
-        self._root = Path.home() / '.cost-xray'
-        paths = (self._root, sys.prefix)
-        scope = '\0'.join(os.path.normcase(os.path.abspath(p)) for p in paths)
-        suffix = hashlib.sha256(os.fsencode(scope)).hexdigest()[:24]
+        self._root, suffix = _instance_scope()
         self._name = f'cost-xray-{suffix}'
         self._lock = portalocker.Lock(self._root / f'gui-{suffix}.lock',
                                       mode='a+b', timeout=0)

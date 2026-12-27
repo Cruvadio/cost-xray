@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from cost_xray import __version__
+from cost_xray import __version__, runtime
 
 _UPSTREAM = 'https://api.anthropic.com'
 _HELP = """usage: cx [command] [options]
@@ -82,7 +82,8 @@ class _AgentRun:
         else:
             env['ANTHROPIC_BASE_URL'] = local
         print('cx: recording this run in ~/.cost-xray/sessions', file=sys.stderr)
-        child = await asyncio.create_subprocess_exec(*command, env=env)
+        with runtime.external_agent(env):
+            child = await asyncio.create_subprocess_exec(*command, env=env)
         # Both processes share the console. Let the agent handle Ctrl+C first.
         previous = signal.signal(signal.SIGINT, lambda *_: None)
         try:

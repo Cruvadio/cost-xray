@@ -12,12 +12,12 @@ from uuid import uuid4
 
 import portalocker
 
-from cost_xray import autostart
+from cost_xray import autostart, runtime
 
 _POLL = 0.25
 _SWEEP = 30
 _FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-_INSTALL = os.path.normcase(os.path.abspath(sys.prefix))
+_INSTALL = runtime.installation_id(sys.prefix)
 
 
 def _root():
@@ -114,12 +114,17 @@ def notify(root):
 
 
 def _launch(module, *args, stdin=subprocess.DEVNULL):
-    exe = Path(sys.executable)
-    if os.name == 'nt':
-        exe = exe.with_name('python.exe')
-    env = dict(os.environ, COST_XRAY_LOCAL_COUNTS='1')
+    if runtime.frozen():
+        command, cwd, env = runtime.frozen_child(module, *args)
+    else:
+        exe = Path(sys.executable)
+        if os.name == 'nt':
+            exe = exe.with_name('python.exe')
+        command = [str(exe), '-I', '-m', module, *args]
+        cwd = sys.prefix
+        env = dict(os.environ, COST_XRAY_LOCAL_COUNTS='1')
     return subprocess.Popen(
-        [str(exe), '-I', '-m', module, *args], env=env, cwd=sys.prefix,
+        command, env=env, cwd=cwd,
         stdin=stdin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=_FLAGS,
     )
@@ -191,7 +196,8 @@ def _start(root):
     # Ignore any state left by a previous interrupted supervisor.
     previous = _read(root / 'service.json').get('instance')
     child = _launch('cost_xray.background')
-    deadline = time.monotonic() + 10
+    # A standalone portable supervisor must first extract its own bundle.
+    deadline = time.monotonic() + (30 if runtime.frozen() else 10)
     while time.monotonic() < deadline:
         state = _active(root)
         if state and state.get('instance') != previous:

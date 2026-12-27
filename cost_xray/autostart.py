@@ -1,8 +1,10 @@
-"""Opt-in Windows logon registration for this Python environment."""
+"""Opt-in Windows logon registration for this installation."""
 from __future__ import annotations
 
 import sys
 from pathlib import Path
+
+from cost_xray import runtime
 
 try:
     import winreg
@@ -15,7 +17,9 @@ _GUI = 'CostXrayDashboard'
 _MODULES = {_WORKER: 'cost_xray.background', _GUI: 'cost_xray.gui --tray'}
 
 
-def _pythonw():
+def _launcher():
+    if runtime.frozen():
+        return runtime.app_executable()
     # Resolving a venv symlink could select the base interpreter instead.
     if not sys.executable:
         raise RuntimeError('Cannot locate the Python environment.')
@@ -23,6 +27,9 @@ def _pythonw():
 
 
 def _command(name, launcher):
+    if runtime.frozen():
+        flag = '--tray' if name == _GUI else '--cx-worker'
+        return f'"{launcher}" {flag}'
     return f'"{launcher}" -I -m {_MODULES[name]}'
 
 
@@ -43,7 +50,7 @@ def _status(name: str) -> str:
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN, 0,
                             winreg.KEY_QUERY_VALUE) as key:
-            return _state(key, name, _command(name, _pythonw()))
+            return _state(key, name, _command(name, _launcher()))
     except FileNotFoundError:
         return 'disabled'
 
@@ -56,14 +63,14 @@ def _set_enabled(name: str, enabled: bool) -> None:
         raise RuntimeError('Specify whether to enable or disable autostart.')
 
     access = winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE
-    launcher = _pythonw()
+    launcher = _launcher()
     command = _command(name, launcher)
     if enabled:
         # Windows Run accepts at most 260 UTF-16 code units, including args.
         if len(command.encode('utf-16-le')) > 260 * 2:
             raise RuntimeError('Autostart command exceeds 260 characters.')
         if not launcher.is_absolute() or not launcher.is_file():
-            raise RuntimeError('Autostart requires a local pythonw.exe.')
+            raise RuntimeError(f'Autostart requires a local {launcher.name}.')
         handle = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, _RUN, 0, access)
     else:
         try:

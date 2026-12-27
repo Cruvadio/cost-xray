@@ -14,9 +14,10 @@ import threading
 import uuid
 
 try:
-    from cost_xray import raw_codec
+    from cost_xray import raw_codec, runtime
 except ImportError:
     import raw_codec
+    runtime = None
 
 OUT = pathlib.Path(os.path.expanduser("~/.cost-xray"))
 SESSIONS = OUT / "sessions"
@@ -215,13 +216,16 @@ class _Materializer:
         self._proc = None
 
     def _launch(self):
-        repo = pathlib.Path(__file__).resolve().parent.parent
-        env = dict(os.environ)
-        env["PYTHONPATH"] = os.pathsep.join(p for p in (str(repo), env.get("PYTHONPATH", "")) if p)
+        if runtime and runtime.frozen():
+            command, cwd, env = runtime.frozen_child('cost_xray.materialize_daemon', '--watch')
+        else:
+            cwd = str(pathlib.Path(__file__).resolve().parent.parent)
+            env = dict(os.environ)
+            env["PYTHONPATH"] = os.pathsep.join(p for p in (cwd, env.get("PYTHONPATH", "")) if p)
+            command = [sys.executable, "-m", "cost_xray.materialize_daemon", "--watch"]
         with (OUT / "materializer.log").open("a", encoding="utf-8") as log:
             return subprocess.Popen(
-                [sys.executable, "-m", "cost_xray.materialize_daemon", "--watch"],
-                stdin=subprocess.PIPE, stdout=log, stderr=log, cwd=str(repo), env=env)
+                command, stdin=subprocess.PIPE, stdout=log, stderr=log, cwd=cwd, env=env)
 
     def send(self, _=1) -> None:
         with _CONSUMER_LOCK:
@@ -257,7 +261,8 @@ class _Materializer:
                     raise
             # EOF also lets a slow first-time tokenizer download finish.
             try:
-                proc.wait(timeout=5)
+                # The onefile bootloader removes the reader's files on parent exit.
+                proc.wait(timeout=None if runtime and runtime.frozen() else 5)
             except subprocess.TimeoutExpired:
                 _LOG.warning('cost-xray is finishing the report in the background')
 

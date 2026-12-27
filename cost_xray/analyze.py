@@ -3,14 +3,31 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 from collections import defaultdict
+from pathlib import Path
 
 _NTOK_CACHE: dict[bytes, int] = {}
 _NTOK_CACHE_MAX = 500_000
 
-try:
+def _encoding():
     import tiktoken
-    _ENC = tiktoken.get_encoding("o200k_base")
+    if not getattr(sys, 'frozen', False):
+        return tiktoken.get_encoding("o200k_base")
+    # Keep agents' environments intact. Only the tokenizer needs this resource.
+    previous = os.environ.get('TIKTOKEN_CACHE_DIR')
+    os.environ['TIKTOKEN_CACHE_DIR'] = str(Path(sys._MEIPASS) / 'encodings-cache')
+    try:
+        return tiktoken.get_encoding("o200k_base")
+    finally:
+        if previous is None:
+            os.environ.pop('TIKTOKEN_CACHE_DIR', None)
+        else:
+            os.environ['TIKTOKEN_CACHE_DIR'] = previous
+
+
+try:
+    _ENC = _encoding()
     def ntok(x) -> int:
         if x is None:
             return 0
