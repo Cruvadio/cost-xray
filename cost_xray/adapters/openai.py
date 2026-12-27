@@ -18,14 +18,32 @@ def project_name(records):
     return None
 
 
+def _session_inputs(records):
+    pending = None
+    for _, fr in _frames(records):
+        kind = fr.get('type')
+        if kind == 'response.create':
+            pending = None if fr.get('generate') is False else fr.get('input')
+        elif kind in ('response.failed', 'error'):
+            pending = None
+        elif kind in ('response.completed', 'response.incomplete'):
+            yield pending
+            pending = None
+    # Keep naming the live turn while the first answer is still streaming.
+    if pending:
+        yield pending
+
+
 def _user_texts(records):
-    for rec in records:
-        fr = _frame(rec) if isinstance(rec, dict) else None
-        if not (isinstance(fr, dict) and fr.get("type") == "response.create"):
-            continue
-        for item in fr.get("input") or []:
+    for items in _session_inputs(records):
+        if isinstance(items, str):
+            yield items
+        for item in items if isinstance(items, list) else ():
             if isinstance(item, dict) and item.get("role") == "user":
-                for b in item.get("content") or []:
+                content = item.get('content')
+                if isinstance(content, str):
+                    yield content
+                for b in content if isinstance(content, list) else ():
                     if isinstance(b, dict) and b.get("type") in ("input_text", "text"):
                         yield b.get("text") or ""
 
@@ -39,20 +57,51 @@ THINKING_R = 1.0
 INCREMENTAL = False
 
 
+def _frames(records):
+    """Present HTTP Responses and WS captures as the same event sequence."""
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        frame = _frame(record)
+        if isinstance(frame, dict):
+            yield record, frame
+            continue
+        req = record.get('request')
+        resp = record.get('response')
+        if not isinstance(req, dict) or not isinstance(resp, dict):
+            continue
+        if not str(record.get('path', '')).split('?')[0].rstrip('/').endswith('/responses'):
+            continue
+        yield record, {**req, 'type': 'response.create'}
+        if resp.get('streaming'):
+            events = resp.get('events')
+            for event in events if isinstance(events, list) else ():
+                if isinstance(event, dict):
+                    yield record, event
+        elif isinstance(resp.get('body'), dict):
+            yield record, {'type': 'response.completed', 'response': resp['body']}
+
+
 def iter_turns(frames):
     turns, cur, history = [], None, []
-    for r in frames:
-        if not isinstance(r, dict):
-            continue
-        frame = _frame(r)
-        if not isinstance(frame, dict):
-            continue
+    seen = set()
+    for r, frame in _frames(frames):
         ftype = frame.get("type") or r.get("type")
         if ftype == "response.create":
-            if cur is not None:
-                turns.append(cur)
+            # A preflight request primes the connection without a user turn.
+            if frame.get('generate') is False:
+                cur = None
+                continue
             new_input = frame.get("input") or []
-            prior = [] if _has_compaction(new_input) else history
+            if isinstance(new_input, str):
+                new_input = [{'type': 'message', 'role': 'user', 'content': new_input}]
+            if not isinstance(new_input, list):
+                cur = None
+                continue
+            # HTTP fallbacks resend full input. Legacy frame-only captures
+            # use incremental input even without previous_response_id.
+            snapshot = ('request' in r or r.get('snapshot')) and not frame.get('previous_response_id')
+            prior = [] if snapshot or _has_compaction(new_input) else history
             cur = {"model": frame.get("model"), "path": r.get("path") or RESPONSES_PATH,
                    "ts": r.get("ts"), "instructions": frame.get("instructions"),
                    "tools": frame.get("tools") or [], "new_input": new_input,
@@ -60,24 +109,31 @@ def iter_turns(frames):
                    "output": [], "usage": None}
         elif cur is None:
             continue
+        elif ftype in ('response.failed', 'error'):
+            cur = None
         elif ftype == "response.output_item.done":
             item = frame.get("item")
             if isinstance(item, dict):
                 cur["output"].append(item)
-        elif ftype == "response.completed":
+        elif ftype in ('response.completed', 'response.incomplete'):
             resp = frame.get("response") or {}
+            if not isinstance(resp, dict) or not isinstance(resp.get('usage'), dict):
+                cur = None
+                continue
+            response_id = resp.get('id')
+            if isinstance(response_id, str) and response_id:
+                if response_id in seen:
+                    cur = None
+                    continue
+                seen.add(response_id)
             cur["usage"] = resp.get("usage")
             if resp.get("model"):
                 cur["model"] = resp["model"]
-            if isinstance(resp.get("output"), list):
+            if isinstance(resp.get('output'), list) and resp['output']:
                 cur["output"] = resp["output"]
             turns.append(cur)
-            if _has_compaction(cur["new_input"]):
-                history = []
-            history = history + list(cur["new_input"]) + _carryable_output(cur["output"])
+            history = cur['input'] + _carryable_output(cur['output'])
             cur = None
-    if cur is not None:
-        turns.append(cur)
     return turns
 
 
@@ -261,7 +317,7 @@ def output_thinking(record):
 
 
 def locate(records, ref):
-    turns = iter_turns(records)
+    turns = [turn for turn in iter_turns(records) if turn.get('usage')]
     t = ref.get("turn") if isinstance(ref, dict) else None
     if not isinstance(t, int) or not 0 <= t < len(turns):
         return None

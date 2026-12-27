@@ -11,7 +11,7 @@ from cost_xray.adapters import anthropic as _anthropic
 from cost_xray.classify import reconcile_turn, rollup
 from cost_xray.cost import cache_write_rate, rates
 
-LOGIC_VERSION = 12
+LOGIC_VERSION = 13
 
 
 def _exact_pins(obj, evs, model, agent, path):
@@ -97,7 +97,8 @@ def _derived_line(turn, obj, model, win, usage, r):
 # Earlier derived usage collapsed cache TTLs to a boolean; recover the counts
 # from raw captures rather than refolding that lossy representation.
 # Version 12 also needs the original requests to recover Windows paths.
-MIN_REFOLD = 12
+# Version 13 also replays Codex HTTP responses and skips WS preflight.
+MIN_REFOLD = 13
 
 
 def _enrich_from_derived(line):

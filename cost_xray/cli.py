@@ -13,10 +13,12 @@ from pathlib import Path
 from cost_xray import __version__
 
 _UPSTREAM = 'https://api.anthropic.com'
-_HELP = """usage: cx [claude [args...] | status | refresh | --version]
+_HELP = """usage: cx [claude | codex | status | refresh | --version]
 
   cx               open the live cost dashboard
   cx claude        run native Claude Code with local capture for this run
+  cx codex         run native Codex CLI (ChatGPT login) with local capture
+  cx codex --api   use the OpenAI API endpoint for API-key authentication
   cx status        show stored sessions and estimated API costs
   cx refresh       rebuild stale reports from saved captures
 
@@ -25,17 +27,22 @@ Only start capture for work you want to record.
 """
 
 
-class _ClaudeRun:
+class _AgentRun:
     """Start the child only after mitmproxy owns its loopback socket."""
 
-    def __init__(self, master, command):
+    def __init__(self, master, command, codex_path):
         self.master = master
         self.command = command
+        self.codex_path = codex_path
         self.task = None
 
     def running(self):
         self.task = asyncio.create_task(self._run())
         self.task.add_done_callback(lambda _: self.master.shutdown())
+
+    def requestheaders(self, flow):
+        if self.codex_path:
+            flow.metadata['cost_xray.codex'] = True
 
     def responseheaders(self, flow):
         if 'text/event-stream' in flow.response.headers.get('content-type', ''):
@@ -51,10 +58,22 @@ class _ClaudeRun:
         host, port = addresses[0][:2]
         if not port:
             raise RuntimeError('No local capture socket')
-        env = dict(os.environ, ANTHROPIC_BASE_URL=f'http://{host}:{port}')
+        local = f'http://{host}:{port}'
+        command = self.command
+        env = os.environ.copy()
+        if self.codex_path:
+            override = f'openai_base_url="{local}{self.codex_path}"'
+            command = [command[0], '-c', override, *command[1:]]
+            # Keep the plaintext loopback hop out of any inherited HTTP proxy.
+            for name in ('NO_PROXY', 'no_proxy'):
+                current = env.get(name, env.get('NO_PROXY', ''))
+                if '127.0.0.1' not in current.split(','):
+                    env[name] = ','.join(filter(None, (current, '127.0.0.1')))
+        else:
+            env['ANTHROPIC_BASE_URL'] = local
         print('cx: recording this run in ~/.cost-xray/sessions', file=sys.stderr)
-        child = await asyncio.create_subprocess_exec(*self.command, env=env)
-        # Both processes share the console. Let Claude handle Ctrl+C first.
+        child = await asyncio.create_subprocess_exec(*command, env=env)
+        # Both processes share the console. Let the agent handle Ctrl+C first.
         previous = signal.signal(signal.SIGINT, lambda *_: None)
         try:
             return await child.wait()
@@ -62,7 +81,7 @@ class _ClaudeRun:
             signal.signal(signal.SIGINT, previous)
 
 
-async def _capture(command, upstream=_UPSTREAM):
+async def _capture(command, upstream=_UPSTREAM, *, codex_path=None):
     from mitmproxy.options import Options
     from mitmproxy.tools.dump import DumpMaster
 
@@ -75,12 +94,12 @@ async def _capture(command, upstream=_UPSTREAM):
         )
         master = DumpMaster(options, with_termlog=False, with_dumper=False)
         options.update(store_streamed_bodies=True, onboarding=False)
-        runner = _ClaudeRun(master, command)
+        runner = _AgentRun(master, command, codex_path)
         master.addons.add(addon, runner)
         try:
             await master.run()
             if runner.task is None:
-                raise RuntimeError('Proxy stopped before Claude started')
+                raise RuntimeError('Proxy stopped before the agent started')
             return await runner.task
         finally:
             addon.finish_capture()
@@ -133,6 +152,14 @@ def main(argv=None):
         from cost_xray.materialize_daemon import sweep_once
         print(f'Processed {len(sweep_once())} sessions')
         return 0
+    if args[0] == 'codex':
+        from cost_xray.codex_cli import prepare
+        try:
+            command, upstream, path = prepare(args[1:])
+            return asyncio.run(_capture(command, upstream, codex_path=path))
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f'cx: {exc}', file=sys.stderr)
+            return 127 if isinstance(exc, FileNotFoundError) else 2
     if args[0] != 'claude':
         print(_HELP, file=sys.stderr)
         return 2

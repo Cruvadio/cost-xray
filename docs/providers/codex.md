@@ -1,5 +1,14 @@
 # Codex
 
+## Windows launcher
+
+`cx codex` launches a native CLI with a per-process [OpenAI base URL override](https://developers.openai.com/codex/config-advanced/).
+The local reverse proxy forwards to the ChatGPT backend or, with `cx codex --api`, the OpenAI API. No CA installation is required.
+It captures Responses over WebSocket and HTTP. HTTP records keep the request and a JSON body or SSE events. The adapter expands them into the same turn representation as WebSocket frames.
+See the [Windows guide](../windows.md) for supported configurations and isolated tests.
+
+## Original macOS and Linux launcher
+
 OpenAI's Codex coding agent, speaking the **Responses API over a WebSocket**. Captured as a
 **forward proxy** with a scoped local CA — trusted only by the `codex` command, never added to the
 OS trust store.
@@ -10,7 +19,7 @@ OS trust store.
 
 ## Where it captures from
 
-Codex pins its endpoint, so capture is a forward proxy with a local CA that only the `codex` process
+The shell installer uses a forward proxy with a local CA that only the `codex` process
 trusts (set up by the installer; self-healing wrapper). The intercepted path is the Codex Responses
 endpoint, carried as a **WebSocket frame stream** rather than one request/response per turn.
 

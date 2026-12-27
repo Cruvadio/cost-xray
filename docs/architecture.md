@@ -51,8 +51,8 @@ the real agent and session id so a long-lived daemon keeps each coding session s
 ## Stage 1 — capture (`addon.py`)
 
 A mitmproxy addon, the only process in the request hot path. It reuses mitmproxy as plumbing —
-reverse-proxy mode for Claude Code (base-URL override, no CA cert), forward proxy + scoped local CA
-for Codex. It **only records bytes**: match the request path, redact `authorization` / `x-api-key`
+reverse-proxy mode for Claude Code and Windows Codex CLI (base-URL override), forward proxy + scoped local CA
+for Codex on macOS/Linux. It **only records bytes**: match the request path, redact `authorization` / `x-api-key`
 and secret body keys, buffer SSE responses and the Codex WebSocket frame stream, then hand off to a
 background writer thread. No tokenization runs here — that would steal the GIL from live relay
 (invariant 1).

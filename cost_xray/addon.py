@@ -34,6 +34,10 @@ SECRET_BODY_KEYS = ("api_key", "apikey", "authorization", "token", "secret", "pa
 
 def _matched(flow) -> bool:
     path = flow.request.path
+    if _flow_meta(flow).get('cost_xray.codex'):
+        return path.partition('?')[0].rstrip('/') in (
+            '/v1/responses', '/backend-api/codex/responses',
+        )
     return any(p in path for p in MATCH) and "/count_tokens" not in path
 
 
@@ -62,6 +66,8 @@ def _agent_of(ua: str) -> str:
 
 
 def _agent_for(flow) -> str:
+    if _flow_meta(flow).get('cost_xray.codex'):
+        return 'codex'
     a = _agent_of(flow.request.headers.get("user-agent", ""))
     if a != "unknown":
         return a
@@ -75,6 +81,8 @@ def _agent_for(flow) -> str:
 def _session_id(flow, body) -> str:
     h = flow.request.headers
     sid = h.get("x-claude-code-session-id") or h.get("x-session-id")
+    if not sid and _agent_for(flow) == 'codex':
+        sid = h.get('thread-id') or h.get('session-id') or h.get('session_id')
     if sid:
         return sid
     if isinstance(body, dict):
@@ -351,6 +359,10 @@ def response(flow) -> None:
         return
     if flow.response.status_code == 101:
         return
+    codex = _agent_for(flow) == 'codex'
+    if codex and getattr(flow.request, 'method', 'POST') != 'POST':
+        # A refused WebSocket upgrade is not a Responses API call.
+        return
     raw = flow.response.get_text(strict=False) or ""
     ctype = flow.response.headers.get("content-type", "")
     if "text/event-stream" in ctype:
@@ -373,12 +385,12 @@ def response(flow) -> None:
     record = {
         "ts": flow.request.timestamp_start,
         "host": flow.request.host,
-        "path": flow.request.path,
+        "path": flow.request.path.partition('?')[0] if codex else flow.request.path,
         "model": body.get("model") if isinstance(body, dict) else None,
         "status": flow.response.status_code,
-        "request_headers": _redact_headers(flow.request.headers),
+        "request_headers": {} if codex else _redact_headers(flow.request.headers),
         "request": req_body,
-        "response": response_field,
+        "response": _redact_body(response_field) if codex else response_field,
         "usage": usage,
     }
     try:
@@ -414,12 +426,15 @@ def _ws_record(flow, message) -> tuple[dict, dict | None]:
         "ts": getattr(message, "timestamp", flow.request.timestamp_start),
         "transport": "websocket",
         "host": flow.request.host,
-        "path": flow.request.path,
+        "path": flow.request.path.partition('?')[0],
         "from_client": bool(message.from_client),
         "type": obj.get("type") if isinstance(obj, dict) else None,
         "frame": _redact_body(obj) if obj is not None else txt,
         "size": len(message.content or b""),
     }
+    if (_flow_meta(flow).get('cost_xray.codex') and rec['type'] == 'response.create'
+            and not obj.get('previous_response_id')):
+        rec['snapshot'] = True
     return rec, obj
 
 
@@ -439,9 +454,10 @@ def websocket_message(flow) -> None:
             md["cost_xray_session_dir"] = str(d)
         md["cost_xray_realtime_ws"] = True
         _enqueue(("append_raw", d, rec))
-        if isinstance(obj, dict) and message.from_client and obj.get("type") == "response.create":
+        if (isinstance(obj, dict) and message.from_client
+                and obj.get('type') == 'response.create' and obj.get('generate') is not False):
             _enqueue(("meta", d, _meta_info(flow, obj, rec["ts"])))
-        if isinstance(obj, dict) and obj.get("type") == "response.completed":
+        if isinstance(obj, dict) and obj.get('type') in ('response.completed', 'response.incomplete'):
             _enqueue(("kick",))
     except Exception:
         pass
@@ -464,7 +480,8 @@ def websocket_end(flow) -> None:
                 d = _session_dir(flow, obj if isinstance(obj, dict) else None)
             with (d / "raw.jsonl").open("a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-            if isinstance(obj, dict) and m.from_client and obj.get("type") == "response.create":
+            if (isinstance(obj, dict) and m.from_client
+                    and obj.get('type') == 'response.create' and obj.get('generate') is not False):
                 last_create = (obj, rec["ts"])
         if last_create is not None:
             obj, ts = last_create

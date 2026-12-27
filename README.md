@@ -21,19 +21,22 @@ cost-xray captures the actual local API traffic for Claude Code and Codex, then 
 
 ## Windows 11 MVP
 
-This fork adds explicit capture for native Claude Code on Windows with Python 3.12 and uv.
+This fork adds per-session capture for native Claude Code and Codex CLI on Windows with Python 3.12 and uv.
 See the [Windows guide](docs/windows.md) and [implementation plan](WINDOWS_ROADMAP.md).
-The Windows launcher only records the Claude process started through `cx claude`.
+Start the agent through `cx` to capture a session. Codex Desktop is outside the scope of this build.
 Captured prompts, code and responses are stored locally in plain text.
 
 ```powershell
 .\install.ps1
+# Pick one command for the agent and authentication method you already use
+.\.venv\Scripts\cx.exe codex        # ChatGPT login
+.\.venv\Scripts\cx.exe codex --api  # OpenAI API key
 .\.venv\Scripts\cx.exe claude
 # Open the dashboard in another terminal in this directory
 .\.venv\Scripts\cx.exe
 ```
 
-The service commands and Codex capture below apply to the original macOS/Linux installer.
+The service commands and forward proxy instructions below apply to the original macOS/Linux installer.
 
 ## Requirements for macOS and Linux
 

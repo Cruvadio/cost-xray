@@ -67,6 +67,24 @@ def reconcile_turn(events, usage, model, anchors=None, thinking_r=1.0, output_an
     raw_out = sum(e["tokens"] for e in outp)
     total_in = u["fresh"] + u["cached"] + u["rewrote"]
 
+    # Usage survives redaction, interrupted streams and empty reasoning
+    # summaries. Preserve it without pretending we observed any text.
+    if total_in > 0 and not raw_in:
+        inp.append(ev.make_event(zone='input', section='messages', ref=None,
+                                 bucket='unattributed', tokens=total_in))
+    reasoning = (output_anchors or {}).get('thinking', u.get('output_reasoning', 0))
+    reasoning = min(max(reasoning or 0, 0), u['output'])
+    if reasoning:
+        output_anchors = {**(output_anchors or {}), 'thinking': reasoning}
+        if not any(e['tokens'] for e in outp if e['bucket'] == 'thinking'):
+            outp.append(ev.make_event(zone='output', section=None, ref=None,
+                                      bucket='thinking', tokens=reasoning))
+    if u['output'] > reasoning and not any(
+        e['tokens'] for e in outp if e['bucket'] != 'thinking'
+    ) and (not raw_out or reasoning):
+        outp.append(ev.make_event(zone='output', section=None, ref=None,
+                                  bucket='unattributed', tokens=u['output'] - reasoning))
+
     cal_in = _calibrate(inp, total_in, anchors, thinking_r)
     cal_out = _calibrate(outp, u["output"], output_anchors, thinking_r)
     cut = _cut(cal_in, u["cached"], u["rewrote"])
